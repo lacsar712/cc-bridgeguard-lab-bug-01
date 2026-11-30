@@ -21,6 +21,7 @@ const BGHistoryView = {
       <details class="help-block">
         <summary>守卫台说明 · 沿革审计</summary>
         <p>本页用于观测跨链铸赎守卫台中的沿革审计数据。正式铸造凭证须先封存见证；赎回册回写须已开挑战期锁；原链释放在挑战满期且赎回册入账后方可执行。</p>
+        <p>缺锁封存红案：已 sealed 但锁定意图未锁原链的见证，沿革记 lock_state=unlocked，禁止映成已齐套假绿。</p>
         <p>影子草案路径仅供题面 H3 切口预留，不计入正式账口径。</p>
         <ul>
           <li>域：其它垂类行业 / web3 跨链桥资产铸赎</li>
@@ -37,7 +38,8 @@ const BGHistoryView = {
     </section>
   `,
       data() { return { timeline: null, error: '' }; },
-      async mounted() { await this.load(); },
+      async mounted() { await this.load(); BG_POLL(this, () => this.load()); },
+      beforeUnmount() { BG_POLL_STOP(this); },
       methods: {
         async load() { this.timeline = await BridgeAPI.timeline(); },
       },

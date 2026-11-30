@@ -15,6 +15,19 @@ def require_intent_open(conn: sqlite3.Connection, intent_id: int) -> sqlite3.Row
     return row
 
 
+def require_intent_locked(conn: sqlite3.Connection, intent_id: int) -> sqlite3.Row:
+    """见证封存前：锁定意图必须处于已锁原链态（跨文件校验）。"""
+    row = conn.execute("SELECT * FROM lock_intents WHERE id=?", (intent_id,)).fetchone()
+    if not row:
+        raise HTTPException(409, "锁定意图不存在，见证整笔拒写")
+    if row["status"] not in ("locked", "minting"):
+        raise HTTPException(
+            409,
+            f"锁定意图状态 {row['status']} 未锁定原链，见证整笔拒写（缺锁态不得封存）",
+        )
+    return row
+
+
 def require_attestation_sealed(conn: sqlite3.Connection, attestation_id: int) -> sqlite3.Row:
     row = conn.execute("SELECT * FROM attestations WHERE id=?", (attestation_id,)).fetchone()
     if not row:

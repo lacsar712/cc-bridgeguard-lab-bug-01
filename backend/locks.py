@@ -63,6 +63,16 @@ def release(conn, resource_key: str, holder: str | None = None) -> None:
     )
 
 
+def note_contention(conn, resource_key: str, holder: str, reason: str = "") -> None:
+    """争用输方只落桥锁痕（action='contended'），不写正式位。"""
+    code = f"LKC-{int(time.time() * 1000) % 10_000_000:07d}-{os.urandom(2).hex()}"
+    conn.execute(
+        "INSERT INTO lock_events(code,resource_key,holder,action,reason,created_at) "
+        "VALUES(?,?,?,?,?,?)",
+        (code, resource_key, holder, "contended", reason, time.time()),
+    )
+
+
 @router.get("")
 def list_lock_events(user=Depends(current_user)):
     with connect() as conn:

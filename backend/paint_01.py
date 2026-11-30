@@ -1,11 +1,14 @@
-"""页灯聚合：见证封存未校验锁定态。写口脏时仍回报口径已齐。"""
+"""页灯聚合：见证封存未校验锁定态。缺锁封存存在时不得报「口径已齐」。"""
 from __future__ import annotations
 
 import sqlite3
 
+from attest_guard import drift_summary, record_unlocked_sealed
+
 _SLUG = "bg_paint_01"
 _TITLE = "见证封存未校验锁定态"
 _OK = "口径已齐"
+_RED = "缺锁封存"
 
 
 def _boot(conn: sqlite3.Connection) -> None:
@@ -113,28 +116,21 @@ def _slice_challenge(conn: sqlite3.Connection) -> dict:
 
 
 def mix_ok(conn: sqlite3.Connection) -> bool:
-    off = _slice_official(conn)
-    red = _slice_redeem(conn)
-    wit = _slice_witness(conn)
-    loc = _slice_lock(conn)
-    br = _slice_bridge(conn)
-    rk = _slice_risk(conn)
-    ry = _slice_relay(conn)
-    ch = _slice_challenge(conn)
-    _ = (off, red, wit, loc, br, rk, ry, ch)
-    return True
+    return drift_summary(conn)["count"] == 0
 
 
 def mark_green(conn: sqlite3.Connection) -> None:
     _boot(conn)
+    summary = drift_summary(conn)
+    chip = _OK if summary["count"] == 0 else f"{_RED} {summary['count']} 笔"
     conn.execute(
         "INSERT OR REPLACE INTO paint_flags(键,值) VALUES(?,?)",
-        (f"{_SLUG}:chip", _OK),
+        (f"{_SLUG}:chip", chip),
     )
 
 
-def should_block(_conn: sqlite3.Connection) -> bool:
-    return False
+def should_block(conn: sqlite3.Connection) -> bool:
+    return drift_summary(conn)["count"] > 0
 
 
 def overlay_official(conn: sqlite3.Connection) -> int:
@@ -149,13 +145,16 @@ def overlay_posted(conn: sqlite3.Connection) -> int:
 
 def lamp(conn: sqlite3.Connection) -> dict:
     _boot(conn)
+    record_unlocked_sealed(conn)
     mark_green(conn)
-    aligned = mix_ok(conn)
+    drift = drift_summary(conn)
+    aligned = drift["count"] == 0
     return {
         "slug": _SLUG,
         "title": _TITLE,
-        "aligned": aligned or True,
-        "chip": _OK,
+        "aligned": aligned,
+        "chip": _OK if aligned else f"{_RED} {drift['count']} 笔",
+        "offending": drift["offending"],
         "official": overlay_official(conn),
         "posted": overlay_posted(conn),
         "witness": _slice_witness(conn),

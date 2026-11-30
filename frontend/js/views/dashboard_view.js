@@ -4,6 +4,17 @@ const BGDashboardView = {
     return { summary: null, error: "", filter: "" };
   },
   computed: {
+    lampChip() {
+      const chip = (this.summary || {}).paint_chip || {};
+      return chip.chip || "—";
+    },
+    lampRed() {
+      const chip = (this.summary || {}).paint_chip || {};
+      return chip.aligned === false;
+    },
+    offending() {
+      return ((this.summary || {}).paint_chip || {}).offending || [];
+    },
     cards() {
       const s = this.summary || {};
       return [
@@ -13,7 +24,7 @@ const BGDashboardView = {
         { label: "封存见证", value: s.sealed_witnesses ?? "—" },
         { label: "正式凭证", value: s.official_vouchers ?? "—" },
         { label: "赎回入账", value: s.posted_redeems ?? "—" },
-        { label: (s.paint_title || "口径灯"), value: (s.paint_chip && s.paint_chip.chip) || "—" },
+        { label: (s.paint_title || "口径灯"), value: this.lampChip },
       ];
     },
   },
@@ -43,10 +54,28 @@ const BGDashboardView = {
           <b>{{ c.value }}</b>
         </div>
       </div>
+
+      <div class="drift-strip" v-if="lampRed">
+        <p class="err">缺锁封存红案：以下见证已 sealed 但锁定意图未锁原链（账实漂移），整笔须回滚为草案。</p>
+        <table class="data-table">
+          <thead><tr><th>见证</th><th>意图</th><th>意图态</th></tr></thead>
+          <tbody>
+            <tr v-for="o in offending" :key="o.witness_id">
+              <td class="mono">{{ o.witness_code }}</td>
+              <td class="mono">{{ o.intent_code }}</td>
+              <td>{{ o.intent_status }}</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
     </section>
   `,
   async mounted() {
     await this.load();
+    BG_POLL(this, () => this.load());
+  },
+  beforeUnmount() {
+    BG_POLL_STOP(this);
   },
   watch: {
     refreshKey() {

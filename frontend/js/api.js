@@ -1,3 +1,13 @@
+window.BG_POLL_MS = 8000;
+window.BG_POLL = function (owner, fn) {
+  owner._bgPoll = setInterval(fn, window.BG_POLL_MS);
+};
+window.BG_POLL_STOP = function (owner) {
+  if (owner._bgPoll) {
+    clearInterval(owner._bgPoll);
+    owner._bgPoll = null;
+  }
+};
 window.BridgeAPI = (function () {
   const KEY = "bridgeguard_token";
   function token() { return localStorage.getItem(KEY) || ''; }
@@ -40,6 +50,7 @@ dashboard: () => req('/api/dashboard'),
     list_reconcile: () => req('/api/xchain/reconcile/runs'),
     list_risk: () => req('/api/xchain/risk/flags'),
     list_locks: () => req('/api/locks'),
+    list_active_locks: () => req('/api/locks/active'),
     list_audit: () => req('/api/audit'),
   };
 })();

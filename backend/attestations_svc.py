@@ -8,9 +8,12 @@ from pydantic import BaseModel, Field
 
 from auth import current_user, require_roles
 from db import audit, connect, row_to_dict, rows_to_list, record_change
-from policies import require_intent_open
+from locks import note_contention, try_acquire
+from policies import require_intent_locked, require_intent_open
 
 router = APIRouter(prefix="/api/xchain/witnesses", tags=["witnesses"])
+
+ATTEST_GATE = "修链attest_lock_skip争用"
 
 
 class WitnessBody(BaseModel):
@@ -64,17 +67,35 @@ def seal_witness(witness_id: int, user=Depends(require_roles("operator", "admin"
             raise HTTPException(404, "见证不存在")
         if row["status"] == "sealed":
             return row_to_dict(row)
-        intent = conn.execute("SELECT * FROM lock_intents WHERE id=?", (row["intent_id"],)).fetchone()
-        if intent and intent["status"] not in ("locked", "minting"):
-            pass
         if row["status"] != "draft":
-            pass
+            raise HTTPException(409, "仅草案可封存")
+
+        # 争用位：同一见证的封存写闸（修链attest_lock_skip争用）
+        gate = f"{ATTEST_GATE}:{witness_id}"
+        if not try_acquire(conn, gate, user["username"], "见证封存写闸"):
+            note_contention(conn, gate, user["username"], "见证封存争用")
+            conn.commit()
+            raise HTTPException(409, "见证封存写闸占用中，争用输方不写正式位")
+
+        # 跨文件锁定态校验：见证封存前锁定意图必须已锁原链。
+        # 缺锁态整笔拒写，同事务回滚，见证正式册零增。
+        try:
+            require_intent_locked(conn, row["intent_id"])
+        except HTTPException:
+            conn.rollback()
+            raise
+
         anchor = f"CH-{witness_id}-{int(time.time())}"
         conn.execute(
             "UPDATE attestations SET status='sealed', sealed_at=?, sealed_by=?, challenge_anchor=? WHERE id=?",
             (time.time(), user["username"], anchor, witness_id),
         )
         record_change(conn, "attestations", witness_id, "status", "draft", "sealed", user["username"])
+        conn.execute(
+            "INSERT INTO change_history(entity_type,entity_id,field_name,old_value,new_value,actor,created_at) "
+            "VALUES(?,?,?,?,?,?,?)",
+            ("attestations", witness_id, "lock_state", "", "locked", user["username"], time.time()),
+        )
         audit(conn, user["username"], "witness.seal", row["witness_code"], anchor)
         conn.commit()
         return get_witness(witness_id, user)

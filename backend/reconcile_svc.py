@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
 from auth import current_user, require_roles
+from attest_guard import drift_summary
 from db import connect, row_to_dict, rows_to_list
 
 router = APIRouter(prefix="/api/xchain/reconcile", tags=["reconcile"])
@@ -39,10 +40,16 @@ def start_run(body: ReconcileBody, user=Depends(require_roles("admin"))):
             (body.bridge_id,),
         ).fetchone()["c"]
         mismatch = abs(intents - mints)
+        # 跨模块影账实：缺锁封存（sealed 但意图未锁原链）计入漂移
+        drift = drift_summary(conn)["count"]
+        mismatch += drift
+        note = body.note
+        if drift:
+            note = f"{note} 缺锁封存漂移 {drift} 笔".strip()
         cur = conn.execute(
             "INSERT INTO reconcile_runs(run_code,bridge_id,status,mismatch_count,started_at,finished_at,note)"
             " VALUES(?,?,?,?,?,?,?)",
-            (body.run_code, body.bridge_id, "done", mismatch, time.time(), time.time(), body.note),
+            (body.run_code, body.bridge_id, "done", mismatch, time.time(), time.time(), note),
         )
         conn.commit()
         return row_to_dict(conn.execute("SELECT * FROM reconcile_runs WHERE id=?", (cur.lastrowid,)).fetchone())
